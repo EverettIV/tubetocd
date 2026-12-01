@@ -29,6 +29,63 @@ function cookieArgs() {
   return args;
 }
 
+function jsRuntimeArgs() {
+  const runtimes = process.env.YT_DLP_JS_RUNTIMES;
+  if (runtimes === "0" || runtimes === "none" || runtimes === "off") {
+    return [];
+  }
+  if (runtimes) {
+    return ["--js-runtimes", runtimes];
+  }
+  return [];
+}
+
+function remoteComponentArgs() {
+  const components = process.env.YT_DLP_REMOTE_COMPONENTS;
+  if (components === "0" || components === "none" || components === "off") {
+    return [];
+  }
+  if (components) {
+    return ["--remote-components", components];
+  }
+  return [];
+}
+
+function isYoutubeAccessBlockedError(message) {
+  return /sign in|login required|confirm you.?re not a bot|not a bot/i.test(
+    String(message || ""),
+  );
+}
+
+/**
+ * Public oEmbed metadata when yt-dlp is blocked (common on datacenter IPs).
+ */
+async function fetchYouTubeOEmbed(sourceUrl) {
+  const pageUrl = String(sourceUrl || "").trim();
+  const oembedUrl = `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(
+    pageUrl,
+  )}`;
+  const res = await fetch(oembedUrl, {
+    headers: { "Accept-Language": "en-US,en;q=0.9" },
+  });
+  if (!res.ok) {
+    throw new Error(`YouTube oEmbed returned ${res.status}`);
+  }
+  const data = await res.json();
+  const videoId = extractVideoId(pageUrl);
+
+  return {
+    id: videoId,
+    title: data.title || videoId || "Untitled",
+    uploader: data.author_name || null,
+    channel: data.author_name || null,
+    thumbnail: data.thumbnail_url || null,
+    duration: null,
+    formats: [],
+    _metadataSource: "oembed",
+  };
+}
+
 function ytDlpChildEnv() {
   const env = { ...process.env };
   // Cursor/sandbox and some shells inject proxies that break YouTube media fetches.
@@ -358,6 +415,8 @@ function runYtDlp(args, { signal, extractorArgs } = {}) {
 
     const fullArgs = [
       ...cookieArgs(),
+      ...jsRuntimeArgs(),
+      ...remoteComponentArgs(),
       "--extractor-args",
       extractorArgs || YT_EXTRACTOR_ARGS,
       "--retries",
@@ -696,6 +755,8 @@ module.exports = {
   ensureMediaExtension,
   contentTypeForExt,
   runYtDlp,
+  fetchYouTubeOEmbed,
+  isYoutubeAccessBlockedError,
   fetchPlaylistSearchTrackCounts,
   fetchPageVideoViewCounts,
   pickViewCount,
