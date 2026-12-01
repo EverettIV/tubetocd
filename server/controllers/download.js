@@ -17,6 +17,8 @@ const {
   ensureMediaExtension,
   contentTypeForExt,
   runYtDlp,
+  fetchYouTubeOEmbed,
+  isYoutubeAccessBlockedError,
   fetchPlaylistSearchTrackCounts,
   fetchPageVideoViewCounts,
   pickViewCount,
@@ -128,6 +130,26 @@ function fetchFlatInfo(url, { playlist = false, limit = null, signal = null } = 
   return runYtDlp(args, signal ? { signal } : {}).then(({ stdout }) =>
     JSON.parse(stdout),
   );
+}
+
+async function fetchVideoMetadata(
+  url,
+  { playlist = false, limit = null, signal = null } = {},
+) {
+  try {
+    return await fetchFlatInfo(url, { playlist, limit, signal });
+  } catch (err) {
+    if (playlist || limit != null || !isYoutubeAccessBlockedError(err.message)) {
+      throw err;
+    }
+    const videoId = extractVideoId(url);
+    if (!videoId) throw err;
+    console.warn(
+      "yt-dlp blocked for video metadata; using YouTube oEmbed:",
+      videoId,
+    );
+    return fetchYouTubeOEmbed(videoWatchUrl(videoId));
+  }
 }
 
 async function downloadMediaToFile(url, jobId, meta = {}, options = {}, runOpts = {}) {
@@ -467,7 +489,7 @@ exports.resolveInfo = async (req, res) => {
 
     let info;
     try {
-      info = await fetchFlatInfo(url, { playlist: false });
+      info = await fetchVideoMetadata(url, { playlist: false });
     } catch (err) {
       console.error("video info error:", err.message || err);
       return res.status(400).json({
@@ -739,7 +761,7 @@ async function prepareDownloadResponse(req, res, { asAttachment = true } = {}) {
 
     let info = null;
     try {
-      info = await fetchFlatInfo(watchUrl, {
+      info = await fetchVideoMetadata(watchUrl, {
         playlist: false,
         signal: abort.signal,
       });
@@ -1041,7 +1063,7 @@ exports.startBatchJob = async (req, res) => {
         };
         if (!item.title || !item.uploader) {
           try {
-            info = await fetchFlatInfo(watchUrl, { playlist: false });
+            info = await fetchVideoMetadata(watchUrl, { playlist: false });
           } catch {
             // keep client fallbacks
           }
