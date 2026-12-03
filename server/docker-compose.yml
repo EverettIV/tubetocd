@@ -1,8 +1,17 @@
 services:
+  # PO-token sidecar for yt-dlp (not published to the host — API reaches it on the compose network).
+  bgutil-pot-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    container_name: tubetocd-pot-provider
+    init: true
+    restart: unless-stopped
+
   tubetocd-api:
     build: .
     image: tubetocd-api
     container_name: tubetocd-api
+    depends_on:
+      - bgutil-pot-provider
     ports:
       - "3025:3025"
     env_file: .env
@@ -10,10 +19,15 @@ services:
       - NODE_ENV=production
       - PORT=3025
       - DATABASE_PATH=/app/data/database.sqlite
+      - YT_DLP_POT_PROVIDER_URL=http://bgutil-pot-provider:4416
+      # Writable copy is made in docker-entrypoint.sh from the read-only mount below.
+      - YT_DLP_COOKIES=/tmp/youtube-cookies.txt
     volumes:
       # Persist SQLite on the host next to compose (server/data/)
       - ./data:/app/data
       - ./downloads:/app/downloads
+      # Optional: drop youtube-cookies.txt here (gitignored secrets/).
+      - ./secrets:/run/secrets:ro
     restart: unless-stopped
     healthcheck:
       test:

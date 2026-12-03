@@ -52,9 +52,10 @@ Copy `.env.example` → `.env`. **Never commit `.env`.**
 | `CORS_ORIGINS` | No | — | Extra allowed origins (comma-separated) |
 | `NODE_ENV` | No | — | `production` disables loose localhost CORS |
 | `YT_DLP_PATH` | No | `yt-dlp` | Absolute path if not on PATH |
-| `YT_DLP_COOKIES_FROM_BROWSER` | No | — | e.g. `chrome` — reduces YouTube 403s |
-| `YT_DLP_COOKIES` | No | — | Path to cookies.txt |
-| `YT_DLP_EXTRACTOR_ARGS` | No | android/web/tv clients | yt-dlp extractor args |
+| `YT_DLP_POT_PROVIDER_URL` | No (Docker: set) | — | bgutil PO-token HTTP server, e.g. `http://bgutil-pot-provider:4416` |
+| `YT_DLP_COOKIES_FROM_BROWSER` | No | — | Native dev only (`chrome`, etc.) — not available in Docker |
+| `YT_DLP_COOKIES` | No | — | Path to Netscape `cookies.txt` (optional fallback) |
+| `YT_DLP_EXTRACTOR_ARGS` | No | tv/mweb/web clients | yt-dlp extractor args |
 | `LISTEN_CACHE_TTL_MS` | No | 48h | Listen-stream MP3 cache TTL |
 | `OPENAI_API_KEY` | For AI naming | — | Enables `/api/ai/name-tracks` |
 | `OPENAI_MODEL` | No | `gpt-4o-mini` | Model for naming |
@@ -82,7 +83,8 @@ cp .env.example .env   # set JWT_SECRET (and optional OPENAI_API_KEY)
 docker compose up --build -d
 ```
 
-- Image: Node 22 Alpine + yt-dlp + ffmpeg
+- Image: Node 22 Alpine + yt-dlp (pinned) + bgutil PO-token plugin + ffmpeg
+- Sidecar: `brainicism/bgutil-ytdlp-pot-provider` (not exposed on the host; port 4416 on the compose network only)
 - Host port **3025**
 - Bind mounts: `./data` → `/app/data`, `./downloads` → `/app/downloads`
 - SQLite file on the host: `server/data/database.sqlite`
@@ -93,6 +95,21 @@ docker compose up --build -d
 docker compose logs -f
 docker compose down
 ```
+
+### YouTube bot checks (production)
+
+The API image installs the **bgutil** PO-token plugin plus a **bgutil-pot-provider** compose sidecar. On datacenter IPs, YouTube often still requires a signed-in session.
+
+1. Export Netscape cookies from a browser that is signed in to YouTube (on the host, not inside Docker). Example with yt-dlp on the host:
+
+   ```bash
+   yt-dlp --cookies-from-browser brave --cookies ./secrets/youtube-cookies.txt --skip-download 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+   chmod 600 ./secrets/youtube-cookies.txt
+   ```
+
+   `docker-entrypoint.sh` copies `secrets/youtube-cookies.txt` into `/tmp` at container start. Do not commit cookies.
+
+2. Rebuild/restart the stack after updating cookies or image pins.
 
 ## API overview
 
@@ -162,8 +179,8 @@ server/
 2. `NODE_ENV=production`
 3. Persist data via bind mounts (`./data`, `./downloads`) or back up `data/database.sqlite` on a schedule
 4. Put TLS termination in front (nginx, Caddy, cloud LB) for `api.tubetocd.com`
-5. Install/update yt-dlp regularly (`brew upgrade yt-dlp` or rebuild the image)
-6. If YouTube returns 403s, configure `YT_DLP_COOKIES_FROM_BROWSER` or a cookies file
+5. Rebuild the API image when bumping pinned `YT_DLP_VERSION` / `BGUTIL_POT_PLUGIN_VERSION` in the Dockerfile
+6. If bot checks persist after the PO-token sidecar is running, mount a read-only `cookies.txt` and set `YT_DLP_COOKIES` (never commit cookies)
 7. Back up `data/database.sqlite` on a schedule
 
 ## Related

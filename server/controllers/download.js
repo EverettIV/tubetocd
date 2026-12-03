@@ -19,6 +19,7 @@ const {
   runYtDlp,
   fetchYouTubeOEmbed,
   isYoutubeAccessBlockedError,
+  youtubeVisitorErrorMessage,
   fetchPlaylistSearchTrackCounts,
   fetchPageVideoViewCounts,
   pickViewCount,
@@ -796,12 +797,14 @@ async function prepareDownloadResponse(req, res, { asAttachment = true } = {}) {
       uploadDate: info.upload_date,
     });
 
-    const extractorAttempts = asAttachment
+    const hasYtCookies =
+      process.env.YT_DLP_COOKIES || process.env.YT_DLP_COOKIES_FROM_BROWSER;
+    const extractorAttempts = hasYtCookies
       ? [undefined]
       : [
           undefined,
-          "youtube:player_client=android,tv_embedded",
-          "youtube:player_client=web",
+          "youtube:player_client=tv_embedded,tv,mweb",
+          "youtube:player_client=mweb,tv,web_safari",
         ];
 
     let lastDownloadError = null;
@@ -847,31 +850,17 @@ async function prepareDownloadResponse(req, res, { asAttachment = true } = {}) {
 
     if (lastDownloadError) {
       const msg = String(lastDownloadError.message || "");
-      if (/sign in|login required|confirm you.re not a bot|age.restrict/i.test(msg)) {
-        return res.status(403).json({
-          error:
-            "YouTube requires a signed-in browser for this video. Set YT_DLP_COOKIES_FROM_BROWSER=chrome in server/.env.",
-        });
-      }
-      if (/private video|premium|members.?only/i.test(msg)) {
-        return res.status(403).json({
-          error: "This video is private or members-only and can’t be streamed.",
-        });
-      }
-      if (/403|Forbidden/i.test(msg)) {
-        return res.status(502).json({
-          error:
-            "YouTube blocked the stream (403). Wait a moment and try again, or add cookies via YT_DLP_COOKIES_FROM_BROWSER=chrome.",
-        });
-      }
-      if (/ffmpeg|ffprobe/i.test(msg)) {
-        return res.status(500).json({
-          error: "Audio conversion failed. Make sure ffmpeg is installed.",
-        });
-      }
-      return res.status(500).json({
-        error: msg.slice(0, 280) || "Failed to prepare audio",
-      });
+      const visitorMessage = youtubeVisitorErrorMessage(msg);
+      const status = isYoutubeAccessBlockedError(msg)
+        ? 503
+        : /private video|premium|members.?only/i.test(msg)
+          ? 403
+          : /403|Forbidden/i.test(msg)
+            ? 502
+            : /ffmpeg|ffprobe/i.test(msg)
+              ? 500
+              : 500;
+      return res.status(status).json({ error: visitorMessage });
     }
 
     if (!outputPath) {
