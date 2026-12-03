@@ -11,10 +11,27 @@ const YOUTUBE_HOSTS = new Set([
 
 const YT_DLP = process.env.YT_DLP_PATH || "yt-dlp";
 
-/** Prefer Android/Web/TV clients — mitigates many YouTube HTTP 403s on media URLs. */
-const YT_EXTRACTOR_ARGS =
-  process.env.YT_DLP_EXTRACTOR_ARGS ||
-  "youtube:player_client=android,web,tv_embedded";
+/**
+ * Default YouTube clients — tv/mweb trigger PO-token generation when the
+ * bgutil provider plugin is installed (see YT_DLP_POT_PROVIDER_URL).
+ */
+const YT_EXTRACTOR_ARGS_DEFAULT =
+  "youtube:player_client=tv_embedded,tv,mweb,web";
+
+/** Merge youtube extractor args with optional bgutil PO-token provider URL. */
+function mergeExtractorArgs(youtubeArgsOverride) {
+  const youtubeArgs =
+    youtubeArgsOverride ||
+    process.env.YT_DLP_EXTRACTOR_ARGS ||
+    YT_EXTRACTOR_ARGS_DEFAULT;
+  const potBase = String(process.env.YT_DLP_POT_PROVIDER_URL || "")
+    .trim()
+    .replace(/\/$/, "");
+  if (!potBase || /youtubepot-bgutilhttp:/i.test(youtubeArgs)) {
+    return youtubeArgs;
+  }
+  return `${youtubeArgs};youtubepot-bgutilhttp:base_url=${potBase}`;
+}
 
 function cookieArgs() {
   const args = [];
@@ -55,6 +72,24 @@ function isYoutubeAccessBlockedError(message) {
   return /sign in|login required|confirm you.?re not a bot|not a bot/i.test(
     String(message || ""),
   );
+}
+
+/** Map yt-dlp failures to short, visitor-safe API messages (no operator hints). */
+function youtubeVisitorErrorMessage(message) {
+  const msg = String(message || "");
+  if (isYoutubeAccessBlockedError(msg)) {
+    return "YouTube is temporarily blocking automated access. Please try again in a few minutes.";
+  }
+  if (/private video|premium|members.?only/i.test(msg)) {
+    return "This video is private or members-only and can’t be downloaded.";
+  }
+  if (/403|Forbidden/i.test(msg)) {
+    return "YouTube blocked the stream. Wait a moment and try again.";
+  }
+  if (/ffmpeg|ffprobe/i.test(msg)) {
+    return "Media conversion failed on the server. Please try again later.";
+  }
+  return msg.slice(0, 280) || "Download failed. Please try again.";
 }
 
 /**
@@ -418,7 +453,7 @@ function runYtDlp(args, { signal, extractorArgs } = {}) {
       ...jsRuntimeArgs(),
       ...remoteComponentArgs(),
       "--extractor-args",
-      extractorArgs || YT_EXTRACTOR_ARGS,
+      mergeExtractorArgs(extractorArgs),
       "--retries",
       "3",
       "--fragment-retries",
@@ -755,8 +790,10 @@ module.exports = {
   ensureMediaExtension,
   contentTypeForExt,
   runYtDlp,
+  mergeExtractorArgs,
   fetchYouTubeOEmbed,
   isYoutubeAccessBlockedError,
+  youtubeVisitorErrorMessage,
   fetchPlaylistSearchTrackCounts,
   fetchPageVideoViewCounts,
   pickViewCount,
